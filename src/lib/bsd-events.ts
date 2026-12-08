@@ -1,5 +1,6 @@
 import { getD1 } from "@/lib/d1";
 import { edgeMemo, edgeMemoForget } from "@/lib/edge-memo";
+import { BSD_V2, bsdHeaders, bsdLeagueMap, toV1Event, utcDay, type BsdLeague } from "@/lib/bsd";
 
 // One shared copy of the BSD live-events feed for the whole site.
 //
@@ -16,7 +17,10 @@ import { edgeMemo, edgeMemoForget } from "@/lib/edge-memo";
 // Every outbound call is counted per day and source (d1_bsd_usage), and the
 // remaining quota BSD reports in its RateLimit header is stored for admin.
 
-const BSD_EVENTS_URL = "https://sports.bzzoiro.com/api/events/?limit=100";
+// v1 (/api/events/?limit=100) was retired in Dec 2026. v2 has no "current
+// window" default, so the feed asks for today's matches by UTC date — plus
+// yesterday's in the first hours after midnight, for late kickoffs still on.
+const eventsUrl = (day: string) => `${BSD_V2}/events/?date=${day}&limit=200`;
 const CACHE_KEY = "bsd_events_cache";
 const STATUS_KEY = "bsd_status";
 const REFRESH_MS = 60_000; // one BSD call a minute, site-wide
@@ -190,7 +194,6 @@ export async function getBsdEvents(source: string): Promise<BsdEventsResult> {
     /* if the claim can't be written, still try the fetch below */
   }
 
-  await countRequest(d1, source);
   const status: BsdStatus = {
     remaining: null,
     quota: null,
@@ -202,16 +205,27 @@ export async function getBsdEvents(source: string): Promise<BsdEventsResult> {
   };
 
   try {
-    const res = await fetch(BSD_EVENTS_URL, {
-      headers: { Authorization: `Token ${process.env.BSD_API_KEY || ""}` },
-      signal: AbortSignal.timeout(8000),
-    });
-    Object.assign(status, parseRateLimit(res));
-    status.lastStatus = res.status;
+    const leagues = await bsdLeagueMap().catch(() => ({}) as Record<number, BsdLeague>);
+    const days = new Date(now).getUTCHours() < 4 ? [utcDay(-1, now), utcDay(0, now)] : [utcDay(0, now)];
+    const events: BsdEvent[] = [];
+    let res: Response | null = null;
+    outer: for (const day of days) {
+      // A normal day fits in one page; follow "next" only on very busy days.
+      let url: string | null = eventsUrl(day);
+      for (let page = 0; url && page < 3; page++) {
+        await countRequest(d1, source);
+        res = await fetch(url, { headers: bsdHeaders(), signal: AbortSignal.timeout(8000) });
+        Object.assign(status, parseRateLimit(res));
+        status.lastStatus = res.status;
+        if (!res.ok) break outer;
+        const data = (await res.json()) as { results?: Parameters<typeof toV1Event>[0][]; next?: string | null };
+        for (const e of data.results || []) events.push(toV1Event<BsdEvent>(e, leagues));
+        url = data.next || null;
+      }
+    }
 
-    if (res.ok) {
-      const data = (await res.json()) as { results?: BsdEvent[] };
-      row = { events: data.results || [], fetchedAt: now, claimedAt: now, pausedUntil: 0 };
+    if (res && res.ok) {
+      row = { events, fetchedAt: now, claimedAt: now, pausedUntil: 0 };
       await writeRow(d1, CACHE_KEY, row);
       await writeRow(d1, STATUS_KEY, status);
       await edgeMemoForget(CACHE_KEY);
@@ -219,6 +233,7 @@ export async function getBsdEvents(source: string): Promise<BsdEventsResult> {
       return { events: row.events, ageMs: 0, refreshed: true };
     }
 
+    if (!res) throw new Error("no BSD request made");
     let code = "";
     try {
       const body = (await res.json()) as { code?: string; detail?: string; message?: string };

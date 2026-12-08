@@ -16,7 +16,7 @@ import { countBsdRequest } from "@/lib/bsd-events";
 // never overwritten by a download (until "Re-download" is pressed).
 // ---------------------------------------------------------------------------
 
-const BSD = "https://sports.bzzoiro.com/api/";
+const BSD = "https://sports.bzzoiro.com/api/v2/"; // v1 retired Dec 2026
 const SETTING_KEY = "top_clubs";
 const MIN_CLUBS = 18; // smallest top-5 league (Bundesliga, Ligue 1)
 
@@ -89,7 +89,7 @@ async function downloadLeague(bsdId: number): Promise<LeagueClubs> {
   const lg = await bsdGet<{ current_season?: { id: number; name?: string } }>(`leagues/${bsdId}/`, "top clubs");
   const seasonId = lg.current_season?.id;
   if (!seasonId) throw new Error("no current season");
-  const ev = await bsdGet<{ results?: { home_team: string; away_team: string; home_team_obj?: { id?: number }; away_team_obj?: { id?: number } }[] }>(
+  const ev = await bsdGet<{ results?: { home_team: string; away_team: string; home_team_id?: number; away_team_id?: number; home_team_obj?: { id?: number }; away_team_obj?: { id?: number } }[] }>(
     `events/?season=${seasonId}&limit=200`,
     "top clubs"
   );
@@ -98,8 +98,10 @@ async function downloadLeague(bsdId: number): Promise<LeagueClubs> {
   for (const e of ev.results || []) {
     if (e.home_team) names.set(normClub(e.home_team), e.home_team);
     if (e.away_team) names.set(normClub(e.away_team), e.away_team);
-    if (e.home_team_obj?.id) ids.add(e.home_team_obj.id);
-    if (e.away_team_obj?.id) ids.add(e.away_team_obj.id);
+    const hid = e.home_team_id ?? e.home_team_obj?.id;
+    const aid = e.away_team_id ?? e.away_team_obj?.id;
+    if (hid) ids.add(hid);
+    if (aid) ids.add(aid);
   }
   return { teams: [...names.values()].sort(), teamIds: [...ids], seasonName: lg.current_season?.name };
 }

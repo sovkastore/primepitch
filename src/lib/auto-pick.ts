@@ -5,14 +5,10 @@ import { getD1 } from "@/lib/d1";
 import { setMatchFlag } from "@/lib/match-flags";
 import { pickBigGames, pickBigGamesFallback, type PickFixture } from "@/lib/ai-pick";
 import { countBsdRequest } from "@/lib/bsd-events";
+import { bsdEventsForDate } from "@/lib/bsd";
 import { ensureTopClubs, loadTopClubs, makeClubChecker, isTop5DomesticCup, TOP_LEAGUES } from "@/lib/top-clubs";
 
-const BSD_API = "https://sports.bzzoiro.com/api/events/";
-// BSD serves at most 200 events per page. A busy day has more than that, and
-// the list is in kickoff order, so stopping at one page silently dropped the
-// evening kickoffs. Page through the whole day (a handful of calls, once a day).
-const PAGE_SIZE = 200;
-const MAX_PAGES = 5;
+// BSD v2 (see lib/bsd.ts): today's matches by date, every page.
 
 export const DEFAULT_CRITERIA = `PICK (no maximum — every fixture that qualifies):
 - UEFA Champions League and UEFA Europa League matches
@@ -180,17 +176,8 @@ async function runAutoPickOnce(force = false): Promise<AutoPickSummary> {
   const today = new Date().toISOString().split("T")[0];
   let fixtures: BsdFixture[] = [];
   try {
-    for (let page = 0; page < MAX_PAGES; page++) {
-      await countBsdRequest("daily picker");
-      const res = await fetch(`${BSD_API}?limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}&date=${today}`, {
-        headers: { Authorization: `Token ${process.env.BSD_API_KEY || ""}` },
-      });
-      if (!res.ok) throw new Error(`BSD API returned ${res.status}`);
-      const data = (await res.json()) as { results?: BsdFixture[] };
-      const batch = data.results || [];
-      fixtures.push(...batch.filter((f) => f.event_date?.startsWith(today)));
-      if (batch.length < PAGE_SIZE) break; // short page = end of the list
-    }
+    const all = await bsdEventsForDate<BsdFixture>(today, () => countBsdRequest("daily picker"));
+    fixtures.push(...all.filter((f) => f.event_date?.startsWith(today)));
     // The feed can repeat an id across pages when it shifts underneath us.
     const seen = new Set<string>();
     fixtures = fixtures.filter((f) => {
