@@ -1,225 +1,24 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-
-type Delay = "0" | "15s" | "30s" | "1m" | "2m" | "3m" | "4m" | "5m" | "10m";
-type Unit = "off" | "minutes" | "hours";
-type FmtPlacement = string; // Comma-separated page IDs or "all"
-type Format = {
-  label: string;
-  enabled: boolean;
-  network: string;
-  group: string;
-  placement: FmtPlacement;
-  zone: string;
-  src: string;
-  cap: number;
-  delay: Delay;
-  mode?: "off" | "on" | "auto";
-  autoScope?: "all" | "selected";
-  autoMatches?: string[];
-  type?: "script" | "direct_link";
-  targets?: Record<string, boolean>;
-  rawScript?: string;
-};
-type PopMode = "off" | "on" | "auto";
-type Trigger = "visit" | "interval" | "match" | "server";
-type Placement = "watch" | "home" | "both" | "sports-live";
-type Mode = "silent" | "gate";
-type Preroll = {
-  enabled: boolean;
-  vastTag: string;
-  trigger: Trigger;
-  placement: Placement;
-  cap: number;
-  skipAfter: number;
-  noFillTimeout: number;
-  mode: Mode;
-};
-type SmartLinks = {
-  enabled: boolean;
-  url: string;
-  targets: Record<string, boolean>;
-};
-type PromoBannerConfig = {
-  enabled: boolean;
-  link: string;
-  imagePath: string;
-};
-type Interstitial = {
-  enabled: boolean;
-  vastTag: string;
-  pages: string; // comma-separated page ids or "all"
-  cooldown: number; // minutes between interstitials
-  noFillTimeout: number;
-};
-type AdsConfig = {
-  master: boolean;
-  domains: "all" | "workers_dev" | "xellnetwork";
-  formats: Record<string, Format>;
-  preroll: Preroll;
-  interstitial: Interstitial;
-  smartLinks: SmartLinks;
-  popRotation: PopRotation;
-  popTimed: PopTimed;
-  notifications?: PageNotifications;
-  promoBanner?: PromoBannerConfig;
-};
-// Rotate popunders: each page view fires the NEXT ticked network, looping back
-// to the first after the last one, so every network gets its high-value first
-// pop instead of one network serving cheap repeats.
-type PopRotation = {
-  enabled: boolean;
-  formats: string[];
-};
-// The clock-based sibling of PopRotation: hand the next network a turn every
-// N seconds while the visitor stays on the page.
-type PopTimed = {
-  enabled: boolean;
-  formats: string[];
-  intervalSeconds: number;
-  stopMode: "loop" | "max";
-  maxTurns: number;
-};
-type PageNotification = {
-  enabled: boolean;
-  title: string;
-  text: string;
-};
-type PageNotifications = {
-  wait_banner: PageNotification;
-  tap_warning: PageNotification;
-};
-
-const MAX_CAP_MIN = 10080; // 7 days
-
-const DEFAULTS: AdsConfig = {
-  master: false,
-  domains: "all",
-  formats: {
-    inpage_push: { label: "In-Page Push", enabled: false, network: "Monetag", group: "notification", placement: "all", zone: "11143361", src: "https://nap5k.com/tag.min.js", cap: 60, delay: "0" },
-    vignette: { label: "Vignette Banner", enabled: false, network: "Monetag", group: "interstitial", placement: "all", zone: "11143456", src: "https://n6wxm.com/vignette.min.js", cap: 60, delay: "0" },
-    social_bar: { label: "Social Bar", enabled: false, network: "Adsterra", group: "notification", placement: "all", zone: "", src: "", cap: 60, delay: "0" },
-    popunder: { label: "Popunder", enabled: false, network: "Adsterra", group: "popunder", placement: "all", zone: "", src: "https://capitalhospitals.org/1/1d6e3115eeb889704838750aaa3ef064", cap: 0, delay: "0" },
-    monetag_popunder: { label: "Popunder", enabled: false, network: "Monetag", group: "popunder", placement: "home", zone: "11157914", src: "https://al5sm.com/tag.min.js", cap: 0, delay: "0" },
-    exoclick_mobile_interstitial: { label: "Mobile Fullpage Interstitial", enabled: false, network: "ExoClick", group: "interstitial", placement: "all", zone: "5997578", src: "https://a.pemsrv.com/ad-provider.js", cap: 0, delay: "0" },
-    exoclick_mobile_popunder: { label: "Mobile Popunder", enabled: false, network: "ExoClick", group: "popunder", placement: "all", zone: "5997602", src: "https://a.pemsrv.com/popunder1000.js", cap: 0, delay: "0" },
-    popunder_gims: {
-      label: "Popunder - Gims",
-      enabled: false,
-      network: "ExoClick",
-      group: "popunder",
-      placement: "all",
-      zone: "5997754",
-      src: "https://a.pemsrv.com/popunder1000.js",
-      cap: 0,
-      delay: "0",
-    },
-  },
-  preroll: { enabled: false, vastTag: "https://s.magsrv.com/v1/vast.php?idz=5997530", trigger: "interval", placement: "watch", cap: 0, skipAfter: 5, noFillTimeout: 3, mode: "silent" },
-  interstitial: { enabled: false, vastTag: "https://s.magsrv.com/v1/vast.php?idz=5997530", pages: "all", cooldown: 0, noFillTimeout: 5 },
-  smartLinks: { enabled: false, url: "", targets: {} },
-  popRotation: { enabled: false, formats: [] },
-  popTimed: { enabled: false, formats: [], intervalSeconds: 30, stopMode: "loop", maxTurns: 5 },
-  notifications: {
-    wait_banner: {
-      enabled: true,
-      title: "Give the stream a moment to load.",
-      text: "Depending on your region, the player can take a little time to appear. Please wait and don't tap anything until the video shows.",
-    },
-    tap_warning: {
-      enabled: true,
-      title: "Please wait — don't tap until the player appears.",
-      text: "",
-    },
-  },
-  promoBanner: {
-    enabled: true,
-    link: "https://chat.whatsapp.com/GZIDDAtkCOg9r8p25itF9t",
-    imagePath: "/promo-banner.png"
-  }
-};
-
-const TRIGGER_LABELS: Record<Trigger, string> = {
-  visit: "Once per visit",
-  interval: "Every X minutes",
-  match: "Every match open",
-  server: "Every server switch",
-};
-
-const PLACEMENT_LABELS: Record<Placement, string> = {
-  watch: "Watch page only",
-  home: "Home page only",
-  both: "Home + Watch pages",
-  "sports-live": "Sports Live page only",
-};
-
-const MODE_LABELS: Record<Mode, string> = {
-  silent: "Silent — only show a screen if a real ad plays (recommended)",
-  gate: "Gate — show a black loading screen while checking for an ad",
-};
-
-// Ad categories — purely for organizing the page into sections.
-const GROUP_LABELS: Record<string, string> = {
-  notification: "Notification ads (in-page push / social bar)",
-  interstitial: "Interstitial / Vignette",
-  popunder: "Popunder",
-  native: "Native banner",
-  standalone: "Other",
-};
-const GROUP_OPTIONS = Object.keys(GROUP_LABELS);
-
-const SITE_PAGES = [
-  { id: "home", label: "Home Page", path: "/" },
-  { id: "football", label: "Football", path: "/football" },
-  { id: "basketball", label: "Basketball", path: "/basketball" },
-  { id: "nfl", label: "NFL (Amer. Football)", path: "/american-football" },
-  { id: "ufc", label: "UFC", path: "/ufc" },
-  { id: "wwe", label: "WWE", path: "/wwe" },
-  { id: "boxing", label: "Boxing", path: "/boxing" },
-  { id: "motorsports", label: "Motor Sports", path: "/motor-sports" },
-  { id: "tennis", label: "Tennis", path: "/tennis" },
-  { id: "cricket", label: "Cricket", path: "/cricket" },
-  { id: "hockey", label: "Hockey", path: "/hockey" },
-  { id: "baseball", label: "Baseball", path: "/baseball" },
-  { id: "tv_channels", label: "Live TV Channels", path: "/tv-channels" },
-  { id: "cricket_live", label: "Cricket Live (Manual)", path: "/cricket-live" },
-  { id: "sports_live", label: "Sports Live (Manual)", path: "/sports-live" },
-  { id: "world_cup", label: "World Cup 2026", path: "/world-cup" },
-  { id: "watch", label: "Watch Pages", path: "/watch/" },
-  { id: "leagues", label: "League Pages", path: "/league/" },
-  { id: "help", label: "Help Page", path: "/help" },
-  { id: "subscribe", label: "Subscribe Page", path: "/subscribe" },
-  { id: "alt", label: "Alternative Matches", path: "/alt" },
-];
-
-const FMT_PLACEMENT_LABELS: Record<string, string> = {
-  all: "All pages",
-};
-
-// Quick-pick frequencies (minutes). 0 = no limit.
-const CAP_PRESETS: { label: string; m: number }[] = [
-  { label: "No limit", m: 0 },
-  { label: "1m", m: 1 },
-  { label: "2m", m: 2 },
-  { label: "5m", m: 5 },
-  { label: "10m", m: 10 },
-  { label: "15m", m: 15 },
-  { label: "30m", m: 30 },
-  { label: "1h", m: 60 },
-  { label: "2h", m: 120 },
-  { label: "6h", m: 360 },
-  { label: "12h", m: 720 },
-  { label: "24h", m: 1440 },
-];
-
-// Legacy string caps -> minutes (for configs saved before numeric caps).
-function toMinutes(v: unknown): number {
-  const legacy: Record<string, number> = { off: 0, "30m": 30, "1h": 60, "2h": 120, "24h": 1440 };
-  const n = typeof v === "string" && v in legacy ? legacy[v] : Math.floor(Number(v));
-  if (!Number.isFinite(n) || n <= 0) return 0;
-  return Math.min(n, MAX_CAP_MIN);
-}
+import {
+  MAX_CAP_MIN,
+  DEFAULTS,
+  SITE_PAGES,
+  CAP_PRESETS,
+  toMinutes,
+  type Delay,
+  type Unit,
+  type Format,
+  type PopMode,
+  type Preroll,
+  type SmartLinks,
+  type Interstitial,
+  type AdsConfig,
+  type PopTimed,
+} from "./config";
+import SmartLinksPanel from "./SmartLinksPanel";
+import TargetToggles from "./TargetToggles";
 
 export default function AdminAdsPage() {
   const [cfg, setCfg] = useState<AdsConfig>(DEFAULTS);
@@ -293,7 +92,18 @@ export default function AdminAdsPage() {
             formats: formats,
             preroll: { ...DEFAULTS.preroll, ...(d.preroll ?? {}) },
             interstitial: { ...DEFAULTS.interstitial, ...(d.interstitial ?? {}) },
-            smartLinks: { ...DEFAULTS.smartLinks, ...(d.smartLinks ?? {}) },
+            smartLinks: (() => {
+              const sl = { ...DEFAULTS.smartLinks, ...(d.smartLinks ?? {}) } as SmartLinks;
+              // Configs from before the rotation: the single link becomes link #1.
+              if (!Array.isArray(d.smartLinks?.links)) {
+                sl.links = sl.url ? [{ id: "sl1", name: "Adsterra", url: sl.url, enabled: false }] : [];
+                sl.enabled = false;
+                sl.testOnly = true;
+                sl.exclusive = true;
+                sl.places = {};
+              }
+              return sl;
+            })(),
             popRotation: { ...DEFAULTS.popRotation, ...(d.popRotation ?? {}) },
             popTimed: { ...DEFAULTS.popTimed, ...(d.popTimed ?? {}) },
             notifications: {
@@ -404,9 +214,6 @@ export default function AdminAdsPage() {
         if ((formats[id].network?.trim() || "Other") === net) {
           formats[id] = { ...formats[id], enabled };
         }
-      }
-      if (net === "Adsterra") {
-        return { ...prev, formats, smartLinks: { ...prev.smartLinks, enabled } };
       }
       return { ...prev, formats };
     });
@@ -548,22 +355,6 @@ export default function AdminAdsPage() {
       smartLinks: { ...prev.smartLinks, ...patch },
     }));
   }
-  function toggleSmartTarget(key: string) {
-    setCfg((prev) => {
-      const targets = { ...(prev.smartLinks.targets ?? {}) };
-      const nextActive = !targets[key];
-      targets[key] = nextActive;
-      
-      // Auto-enable the main switch if we're turning a target ON
-      const nextEnabled = nextActive ? true : prev.smartLinks.enabled;
-
-      return {
-        ...prev,
-        smartLinks: { ...prev.smartLinks, targets, enabled: nextEnabled },
-      };
-    });
-  }
-
   function toggleFormatTarget(id: string, key: string) {
     setCfg((prev) => {
       const f = prev.formats[id];
@@ -576,105 +367,6 @@ export default function AdminAdsPage() {
     });
   }
 
-  function TargetToggles({ targets, onToggle }: { targets: Record<string, boolean>; onToggle: (key: string) => void }) {
-    return (
-      <div className="space-y-4">
-        <div>
-          <h4 className="text-[12px] font-bold uppercase tracking-wide text-gray-400 mb-2">Target Common Actions</h4>
-          <div className="grid grid-cols-2 gap-2 mb-4">
-            <button
-              type="button"
-              onClick={() => onToggle("watch_buttons")}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-[12px] font-semibold transition-all ${
-                targets["watch_buttons"] ? "bg-white border-emerald-500 text-emerald-600 shadow-sm" : "bg-gray-50/50 border-gray-100 text-gray-400"
-              }`}
-            >
-              <span className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${targets["watch_buttons"] ? "bg-emerald-500 border-emerald-500 text-white" : "border-gray-300"}`}>
-                {targets["watch_buttons"] ? "✓" : ""}
-              </span>
-              ALL "WATCH" BUTTONS
-            </button>
-            <button
-              type="button"
-              onClick={() => onToggle("cricket_watch")}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-[12px] font-semibold transition-all ${
-                targets["cricket_watch"] ? "bg-white border-emerald-500 text-emerald-600 shadow-sm" : "bg-gray-50/50 border-gray-100 text-gray-400"
-              }`}
-            >
-              <span className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${targets["cricket_watch"] ? "bg-emerald-500 border-emerald-500 text-white" : "border-gray-300"}`}>
-                {targets["cricket_watch"] ? "✓" : ""}
-              </span>
-              LIVE CRICKET WATCH (MANUAL PAGE)
-            </button>
-            <button
-              type="button"
-              onClick={() => onToggle("tv_channels")}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-[12px] font-semibold transition-all ${
-                targets["tv_channels"] ? "bg-white border-emerald-500 text-emerald-600 shadow-sm" : "bg-gray-50/50 border-gray-100 text-gray-400"
-              }`}
-            >
-              <span className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${targets["tv_channels"] ? "bg-emerald-500 border-emerald-500 text-white" : "border-gray-300"}`}>
-                {targets["tv_channels"] ? "✓" : ""}
-              </span>
-              LIVE TV CHANNELS
-            </button>
-          </div>
-          <h4 className="text-[12px] font-bold uppercase tracking-wide text-gray-400 mb-2">Target Sports</h4>
-          <div className="grid grid-cols-2 gap-2">
-            {["football", "basketball", "american-football", "ufc", "wwe", "boxing", "motor-sports", "tennis", "cricket", "hockey", "baseball", "rugby"].map(s => {
-              const active = !!targets[s];
-              const label = s === "american-football" ? "NFL" : s.toUpperCase();
-              return (
-                <button key={s} type="button" onClick={() => onToggle(s)}
-                  className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-[12px] font-semibold transition-all ${active ? "bg-white border-emerald-500 text-emerald-600 shadow-sm" : "bg-gray-50/50 border-gray-100 text-gray-400"}`}>
-                  <span className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${active ? "bg-emerald-500 border-emerald-500 text-white" : "border-gray-300"}`}>
-                    {active ? "✓" : ""}
-                  </span>
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-        <div>
-          <h4 className="text-[12px] font-bold uppercase tracking-wide text-gray-400 mb-2">Target Leagues (Football)</h4>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => onToggle("wc")}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-[12px] font-semibold transition-all ${
-                targets["wc"] ? "bg-white border-emerald-500 text-emerald-600 shadow-sm" : "bg-gray-50/50 border-gray-100 text-gray-400"
-              }`}
-            >
-              <span className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${targets["wc"] ? "bg-emerald-500 border-emerald-500 text-white" : "border-gray-300"}`}>
-                {targets["wc"] ? "✓" : ""}
-              </span>
-              WORLD CUP 2026
-            </button>
-            {leagues.map(l => {
-              const key = l.league_id.toString();
-              const active = !!targets[key];
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => onToggle(key)}
-                  className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-[12px] font-semibold transition-all ${
-                    active ? "bg-white border-emerald-500 text-emerald-600 shadow-sm" : "bg-gray-50/50 border-gray-100 text-gray-400"
-                  }`}
-                >
-                  <span className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${active ? "bg-emerald-500 border-emerald-500 text-white" : "border-gray-300"}`}>
-                    {active ? "✓" : ""}
-                  </span>
-                  {l.label.toUpperCase()}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   async function save() {
     setSaving(true);
@@ -849,6 +541,10 @@ export default function AdminAdsPage() {
           <option value="xellnetwork">Only xellnetwork.xyz</option>
         </select>
       </div>
+
+
+      {/* Smart links — the rotation opened on watch taps (lib/smartlink.ts) */}
+      <SmartLinksPanel sl={cfg.smartLinks} update={updateSmartLinks} />
 
       {/* Popunder rotation across networks */}
       <div className={`rounded-2xl border p-5 space-y-3 ${cfg.popRotation.enabled ? "border-emerald-300 bg-emerald-50/40" : "border-gray-200 bg-white"}`}>
@@ -1036,8 +732,7 @@ export default function AdminAdsPage() {
         const ids = formatIds.filter(
           (id) => (cfg.formats[id].network?.trim() || "Other") === net
         );
-        let anyOn = ids.some((id) => cfg.formats[id].enabled);
-        if (net === "Adsterra" && cfg.smartLinks.enabled) anyOn = true;
+        const anyOn = ids.some((id) => cfg.formats[id].enabled);
 
         return (
         <div key={net} className="space-y-3">
@@ -1183,7 +878,7 @@ export default function AdminAdsPage() {
 
                 {f.type === "direct_link" && (
                   <div className="mt-4 pt-4 border-t border-gray-100">
-                    <TargetToggles targets={f.targets || {}} onToggle={(k) => toggleFormatTarget(id, k)} />
+                    <TargetToggles leagues={leagues} targets={f.targets || {}} onToggle={(k) => toggleFormatTarget(id, k)} />
                   </div>
                 )}
 
@@ -1416,39 +1111,6 @@ export default function AdminAdsPage() {
         );
           })}
 
-          {net === "Adsterra" && (
-            <div className={`rounded-2xl border overflow-hidden ${cfg.smartLinks.enabled ? "border-emerald-300 bg-emerald-50/40" : "border-gray-200 bg-white"}`}>
-              {headerRow(
-                "smart_links",
-                "Smart Link Interceptor",
-                "Intercept category/watch clicks with Adsterra Smart Link",
-                cfg.smartLinks.enabled,
-                () => updateSmartLinks({ enabled: !cfg.smartLinks.enabled }),
-                "Adsterra"
-              )}
-              {open.smart_links && (
-                <div className="px-5 pb-5 pt-1 space-y-5 border-t border-gray-100">
-                  <div className="space-y-1.5">
-                    <label className="text-[13px] font-semibold text-gray-800">Smart Link / Direct Link URL</label>
-                    <input
-                      type="text"
-                      value={cfg.smartLinks.url}
-                      onChange={(e) => updateSmartLinks({ url: e.target.value })}
-                      placeholder="https://www.effectivecpmnetwork.com/..."
-                      className="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 font-mono text-[11px]"
-                    />
-                    <p className="text-[12px] text-gray-500">
-                      When enabled, targeted items below will open this URL first.
-                    </p>
-                  </div>
-
-                  <div className="space-y-4">
-                    <TargetToggles targets={cfg.smartLinks.targets || {}} onToggle={toggleSmartTarget} />
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
         </div>
         );
       })}
