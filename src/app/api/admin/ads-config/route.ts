@@ -34,11 +34,19 @@ type Preroll = {
   noFillTimeout: number; // seconds to wait for an ad before revealing the stream
   mode: Mode; // "silent" = invisible until a real ad; "gate" = black screen while checking
 };
+// Smart links (lib/smartlink.ts): a rotation of links opened on watch taps.
+// url/targets are the old single-link interceptor, kept for old configs.
 type SmartLinks = {
   enabled: boolean;
   url: string;
   targets: Record<string, boolean>; // key (sport id or league id) -> enabled
+  links: { id: string; name: string; url: string; enabled: boolean }[];
+  places: Record<string, boolean>;
+  playerGapSec: number;
+  testOnly: boolean;
+  exclusive: boolean;
 };
+const SMART_PLACE_IDS = ["main_cards", "main_servers", "alt_cards", "alt_servers", "alt_player"];
 type PageNotification = {
   enabled: boolean;
   title: string;
@@ -107,7 +115,7 @@ const DEFAULTS: AdsConfig = {
   },
   preroll: { enabled: false, vastTag: "https://s.magsrv.com/v1/vast.php?idz=5997530", trigger: "interval", placement: "watch", cap: 5, skipAfter: 5, noFillTimeout: 3, mode: "silent" },
   interstitial: { enabled: false, vastTag: "https://s.magsrv.com/v1/vast.php?idz=5997530", pages: "all", cooldown: 0, noFillTimeout: 5 },
-  smartLinks: { enabled: false, url: "", targets: {} },
+  smartLinks: { enabled: false, url: "", targets: {}, links: [], places: {}, playerGapSec: 60, testOnly: true, exclusive: true },
   popRotation: { enabled: false, formats: [] },
   popTimed: { enabled: false, formats: [], intervalSeconds: 30, stopMode: "loop", maxTurns: 5 },
   notifications: {
@@ -202,10 +210,31 @@ function cleanSmartLinks(v: unknown): SmartLinks {
   for (const [k, on] of Object.entries(rawTargets)) {
     if (typeof k === "string" && k.length < 50) targets[k] = !!on;
   }
+  const links = (Array.isArray(s.links) ? s.links : [])
+    .slice(0, 20)
+    .map((l, i) => {
+      const x = (l ?? {}) as Partial<SmartLinks["links"][number]>;
+      const url = typeof x.url === "string" ? x.url.trim().slice(0, 1000) : "";
+      return {
+        id: typeof x.id === "string" && /^[a-z0-9_-]{1,40}$/i.test(x.id) ? x.id : `sl${i + 1}`,
+        name: typeof x.name === "string" ? x.name.trim().slice(0, 40) : "",
+        url: /^https?:\/\//i.test(url) ? url : "",
+        enabled: !!x.enabled,
+      };
+    });
+  const rawPlaces = (s.places ?? {}) as Record<string, unknown>;
+  const places: Record<string, boolean> = {};
+  for (const id of SMART_PLACE_IDS) places[id] = !!rawPlaces[id];
+  const gap = Number(s.playerGapSec);
   return {
     enabled: !!s.enabled,
     url: typeof s.url === "string" ? s.url.trim() : "",
     targets,
+    links,
+    places,
+    playerGapSec: Number.isFinite(gap) ? Math.max(0, Math.min(3600, Math.round(gap))) : 60,
+    testOnly: !!s.testOnly,
+    exclusive: s.exclusive !== false,
   };
 }
 function cleanNotifications(v: unknown): PageNotifications {
