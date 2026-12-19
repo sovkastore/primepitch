@@ -6,7 +6,7 @@ import Link from "next/link";
 import { ProMatch } from "../page";
 import { findScore, type ScoreInfo } from "@/lib/score-match";
 import Hls from "hls.js";
-import { smartWouldFire } from "@/lib/smartlink";
+import { armSmartPlayer, smartWouldFire } from "@/lib/smartlink";
 
 import Script from "next/script";
 
@@ -291,8 +291,13 @@ function AltWatchContent() {
             {match.servers?.map((server, i) => (
               <button
                 key={i}
-                data-sl="alt_servers"
-                onClick={() => setActiveServer(server)}
+                onClick={() => {
+                  // No smart link on the server tap itself: it arms the player,
+                  // so the next tap on play opens one (lib/smartlink.ts).
+                  armSmartPlayer();
+                  setShieldOn(smartWouldFire("alt_player"));
+                  setActiveServer(server);
+                }}
                 className={`p-3 rounded-xl border text-left transition-all ${
                   activeServer?.url === server.url 
                     ? "bg-emerald-50 border-emerald-500 text-emerald-600 font-bold shadow-sm" 

@@ -9,7 +9,8 @@
 //   main_cards    main site: a live or upcoming match card (/watch/…)
 //   main_servers  main site watch page: a server button
 //   alt_cards     Big Matches: a match card
-//   alt_servers   Big Matches watch page: a server button
+//   alt_servers   Big Matches watch page: changing server opens nothing, but
+//                 the next tap on the player (play) opens one — every time
 //   alt_player    Big Matches watch page: a tap on the player — at most once
 //                 per `playerGapSec` since the last smart link opened
 //
@@ -26,8 +27,8 @@ export const SMART_PLACES: { id: SmartPlace; label: string; hint: string }[] = [
   { id: "main_cards", label: "Main site — match cards", hint: "Live and upcoming cards. Every tap." },
   { id: "main_servers", label: "Main site — changing server", hint: "Server buttons on the watch page. Every tap." },
   { id: "alt_cards", label: "Big Matches — match cards", hint: "Every tap." },
-  { id: "alt_servers", label: "Big Matches — changing server", hint: "Server buttons on the watch page. Every tap." },
-  { id: "alt_player", label: "Big Matches — tapping the player", hint: "Play / pause on the video. Limited by the gap below." },
+  { id: "alt_servers", label: "Big Matches — play after changing server", hint: "Changing server opens nothing; the next tap on play does. Every server change." },
+  { id: "alt_player", label: "Big Matches — tapping the player", hint: "Any other tap on the video. At most once per the gap below." },
 ];
 
 export interface SmartLinkItem {
@@ -100,6 +101,14 @@ export function smartOnly(cfg?: { master?: boolean; smartLinks?: SmartLinksCfg }
 
 let current: SmartLinksCfg | null = null;
 let opener: ((url: string) => void) | null = null;
+// Set by a Big Matches server change: the next tap on the player opens a
+// smart link whatever the gap (alt_servers).
+let playerArmed = false;
+
+/** Big Matches: a server was changed — arm the player for one smart link. */
+export function armSmartPlayer(): void {
+  if (current?.places?.alt_servers) playerArmed = true;
+}
 
 /** Called by AdsLoader once the config is known (null = off). */
 export function setSmartLinks(cfg: SmartLinksCfg | null, open?: (url: string) => void): void {
@@ -114,12 +123,18 @@ function playerGapMs(): number {
 
 /** Would a tap at `place` open a smart link right now? (No side effects.) */
 export function smartWouldFire(place: SmartPlace): boolean {
-  if (!current || !current.places?.[place] || activeLinks(current).length === 0) return false;
+  return placeAllows(place);
+}
+
+function placeAllows(place: SmartPlace): boolean {
+  if (!current || activeLinks(current).length === 0) return false;
   if (place === "alt_player") {
+    if (playerArmed && current.places?.alt_servers) return true;
+    if (!current.places?.alt_player) return false;
     const last = Number(ls()?.getItem(LAST_KEY) || 0);
-    if (Date.now() - last < playerGapMs()) return false;
+    return Date.now() - last >= playerGapMs();
   }
-  return true;
+  return !!current.places?.[place];
 }
 
 // Kadam (and others) take the page and its keywords for better-paying offers:
@@ -155,6 +170,7 @@ export function fireSmartLink(place: SmartPlace): string | null {
     idx = Math.floor(Math.random() * links.length); // storage blocked
   }
   const url = fillSmartUrl(links[idx].url);
+  if (place === "alt_player") playerArmed = false;
   try {
     store?.setItem(LAST_KEY, String(Date.now()));
   } catch {
