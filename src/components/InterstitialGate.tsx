@@ -1,5 +1,6 @@
 "use client";
 
+import { smartOnly } from "@/lib/smartlink";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 
@@ -187,6 +188,7 @@ export default function InterstitialGate() {
         const c = (await res.json()) as AdsConfig;
         const i = c.interstitial;
         if (!c.master || !i?.enabled || !i.vastTag) return;
+        if (smartOnly(c)) return; // smart links are the only ad
         if (typeof window === "undefined") return;
         if (window.location.pathname.startsWith("/admin")) return;
         if (!domainAllowed(c.domains, window.location.hostname)) return;

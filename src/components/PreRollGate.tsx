@@ -1,5 +1,6 @@
 "use client";
 
+import { smartOnly } from "@/lib/smartlink";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 // Pre-roll VAST gate powered by Google's IMA SDK (replaces Fluid Player).
@@ -253,6 +254,7 @@ export default function PreRollGate({
         const c = (await res.json()) as AdsConfig;
         const p = c.preroll;
         if (!c.master || !p?.enabled || !p.vastTag) return;
+        if (smartOnly(c)) return; // smart links are the only ad
         if (typeof window === "undefined") return;
         if (window.location.pathname.startsWith("/admin")) return;
         if (!domainAllowed(c.domains, window.location.hostname)) return;

@@ -2,6 +2,15 @@
 
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
+import {
+  fireSmartLink,
+  setSmartLinks,
+  smartLinksLive,
+  smartOnly,
+  smartPlaceForTarget,
+  syncSmartTesterFromUrl,
+  type SmartLinksCfg,
+} from "@/lib/smartlink";
 
 type Cap = number | string; // minutes (number); legacy string keys still tolerated
 type FmtPlacement = string; // Comma-separated page IDs or "all"
@@ -10,11 +19,7 @@ type AdsConfig = {
   master: boolean;
   domains: "all" | "workers_dev" | "xellnetwork";
   formats: Record<string, Format>;
-  smartLinks?: {
-    enabled: boolean;
-    url: string;
-    targets: Record<string, boolean>;
-  };
+  smartLinks?: SmartLinksCfg;
   popRotation?: {
     enabled: boolean;
     formats: string[];
@@ -340,6 +345,7 @@ export default function AdsLoader() {
     const cleanups: (() => void)[] = [];
     (async () => {
       try {
+        syncSmartTesterFromUrl(); // ?sltest=1 / ?sltest=0
         // Fetch the config once, then reuse it on later navigations.
         let cfg = cfgRef.current;
         if (!cfg) {
@@ -352,6 +358,26 @@ export default function AdsLoader() {
         const path = pathname || window.location.pathname;
         if (path.startsWith("/admin") || path.startsWith("/partner")) return; // never on admin or partner portal
         if (!domainAllowed(cfg.domains, window.location.hostname)) return;
+
+        // ── Smart links (lib/smartlink.ts) ───────────────────────
+        // A tap on a watch point opens the next link in the rotation. Must
+        // run inside the tap itself, so one capture listener on the page.
+        const slLive = smartLinksLive(cfg);
+        setSmartLinks(slLive ? cfg.smartLinks! : null, siteOpen);
+        if (slLive) {
+          const onTap = (e: MouseEvent) => {
+            const place = smartPlaceForTarget(e.target);
+            if (place) fireSmartLink(place);
+          };
+          document.addEventListener("click", onTap, { capture: true });
+          cleanups.push(() => document.removeEventListener("click", onTap, { capture: true }));
+        }
+        // Smart-links-only: no other ad code loads anywhere.
+        if (smartOnly(cfg)) {
+          popGate = null;
+          return;
+        }
+
         // ── Timed popunder rotation ──────────────────────────────
         // Every network in the list is loaded, and the pop gate (top of this
         // file) decides which pop goes through: one network per turn, at least
@@ -448,8 +474,9 @@ export default function AdsLoader() {
 
         // ── Direct Link / Smart Link Interceptor ──────────────────
         const directLinks: { url: string; targets: Record<string, boolean> }[] = [];
-        if (cfg.smartLinks?.enabled && cfg.smartLinks.url) {
-          directLinks.push({ url: cfg.smartLinks.url, targets: cfg.smartLinks.targets });
+        // Legacy single smart link (configs saved before the rotation).
+        if (cfg.smartLinks?.enabled && cfg.smartLinks.url && !Array.isArray(cfg.smartLinks.links)) {
+          directLinks.push({ url: cfg.smartLinks.url, targets: cfg.smartLinks.targets || {} });
         }
         for (const f of Object.values(cfg.formats || {})) {
           if (f?.enabled && f.type === "direct_link" && f.src) {
