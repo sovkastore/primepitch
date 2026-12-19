@@ -18,7 +18,8 @@ const MOVIE = {
 //   loading     – the player frame has not finished loading yet
 //   loaded      – the frame loaded; CloudWave has not reported playback
 //   playing / paused / ended – reported by the player itself (postMessage)
-//   unavailable – the player reported an error / unavailable video
+//   unavailable – CloudWave refuses to show its player on this site (checked
+//                 by the server: frame-ancestors), or the player reported an error
 //   failed      – the frame did not load within the time limit, or the
 //                 device is offline
 type Status = "loading" | "loaded" | "playing" | "paused" | "ended" | "unavailable" | "failed";
@@ -84,16 +85,32 @@ export default function MovieTest() {
   // once CloudWave is also confirmed reachable from this device.
   const reachRef = useRef<"pending" | "ok" | "fail">("pending");
   const failedRef = useRef(false);
+  // CloudWave decides which sites may show its player (CSP frame-ancestors).
+  // The browser hides a refusal from the page, so the server checks it.
+  const frameRef = useRef<{ state: "pending" | "ok" | "blocked" | "unknown"; allowedOn: string[] }>({
+    state: "pending",
+    allowedOn: [],
+  });
 
   const settle = useCallback(() => {
     if (failedRef.current) return;
+    if (frameRef.current.state === "blocked") {
+      failedRef.current = true;
+      const on = frameRef.current.allowedOn.join(", ") || "no other site";
+      setStatus("unavailable");
+      setDetail(
+        `CloudWave doesn't allow its player on ${window.location.hostname} — it only allows: ${on}. ` +
+          "This site has to be added as an allowed (partner) domain in the CloudWave account."
+      );
+      return;
+    }
     if (reachRef.current === "fail") {
       failedRef.current = true;
       setStatus("failed");
       setDetail("CloudWave could not be reached from this device (connection problem, or the provider is down or blocked).");
       return;
     }
-    if (loadedRef.current && reachRef.current === "ok") {
+    if (loadedRef.current && reachRef.current === "ok" && frameRef.current.state !== "pending") {
       setLoadMs(Date.now() - startedAt.current);
       setStatus((s) => (s === "loading" ? "loaded" : s));
       setDetail("Player loaded. Press play in the player to start the movie.");
@@ -107,6 +124,22 @@ export default function MovieTest() {
     failedRef.current = false;
     startedAt.current = Date.now();
     let alive = true;
+    frameRef.current = { state: "pending", allowedOn: [] };
+    fetch("/lab/cw-azyd3vik5e/frame-check", { cache: "no-store", signal: AbortSignal.timeout(15_000) })
+      .then((r) => r.json())
+      .then((j: { allowed?: boolean | null; frameAncestors?: string[] }) => {
+        if (!alive) return;
+        frameRef.current = {
+          state: j.allowed === false ? "blocked" : j.allowed === true ? "ok" : "unknown",
+          allowedOn: Array.isArray(j.frameAncestors) ? j.frameAncestors : [],
+        };
+        settle();
+      })
+      .catch(() => {
+        if (!alive) return;
+        frameRef.current = { state: "unknown", allowedOn: [] };
+        settle();
+      });
     // Reachability: an opaque no-cors request only fails on a network error.
     fetch(EMBED_SRC, { mode: "no-cors", cache: "no-store", signal: AbortSignal.timeout(LOAD_TIMEOUT_MS) })
       .then(() => {
@@ -132,7 +165,7 @@ export default function MovieTest() {
       }
     }, 0);
     const t = setTimeout(() => {
-      if (failedRef.current || (loadedRef.current && reachRef.current === "ok")) return;
+      if (failedRef.current || (loadedRef.current && reachRef.current === "ok" && frameRef.current.state !== "pending")) return;
       failedRef.current = true;
       setStatus("failed");
       setDetail(`The CloudWave player did not load within ${LOAD_TIMEOUT_MS / 1000} seconds.`);
@@ -234,15 +267,17 @@ export default function MovieTest() {
             )}
 
             {showError && (
-              <div className="absolute inset-0 grid place-items-center bg-black/85 px-6 text-center">
+              <div className="absolute inset-0 grid place-items-center bg-black px-6 text-center">
                 <div className="max-w-md">
                   <p className="text-base font-bold text-white">
-                    {status === "unavailable" ? "This movie is unavailable right now" : "The player couldn't load"}
+                    {status === "unavailable" ? "Playback is unavailable on this site" : "The player couldn't load"}
                   </p>
                   <p className="mt-2 text-sm text-gray-400">{detail}</p>
-                  <p className="mt-1 text-xs text-gray-500">
-                    Check your connection, then try again. If it keeps failing, CloudWave may be down or blocking this site.
-                  </p>
+                  {status === "failed" && (
+                    <p className="mt-1 text-xs text-gray-500">
+                      Check your connection, then try again. If it keeps failing, CloudWave may be down or blocking this site.
+                    </p>
+                  )}
                   <button
                     type="button"
                     onClick={retry}
