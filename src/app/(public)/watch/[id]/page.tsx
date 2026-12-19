@@ -742,6 +742,7 @@ export default function WatchPage() {
             const renderRow = (it: StreamGroupItem) => (
               <button
                 key={`${it.s.id || it.s.source}-${it.idx}`}
+                data-sl="main_servers"
                 onClick={() => setActiveStream(it.idx)}
                 className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl border transition-all ${
                   it.idx === activeStream

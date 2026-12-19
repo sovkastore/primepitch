@@ -6,6 +6,7 @@ import Link from "next/link";
 import { ProMatch } from "../page";
 import { findScore, type ScoreInfo } from "@/lib/score-match";
 import Hls from "hls.js";
+import { smartWouldFire } from "@/lib/smartlink";
 
 import Script from "next/script";
 
@@ -22,6 +23,18 @@ function AltWatchContent() {
   const [scores, setScores] = useState<ScoreInfo[]>([]);
   const [now, setNow] = useState(0);
   const videoRef = useRef<HTMLVideoElement>(null);
+  // Smart link on the player (lib/smartlink.ts): the tap layer is shown only
+  // while a smart link is due, re-checked every 2 s.
+  const [shieldOn, setShieldOn] = useState(false);
+  useEffect(() => {
+    const check = () => setShieldOn(!!activeServer && smartWouldFire("alt_player"));
+    const first = setTimeout(check, 0);
+    const t = setInterval(check, 2000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(t);
+    };
+  }, [activeServer]);
 
   useEffect(() => {
     let stopped = false;
@@ -220,6 +233,20 @@ function AltWatchContent() {
             </div>
           )}
           <div className="aspect-video bg-black rounded-2xl overflow-hidden shadow-xl relative">
+            {activeServer && shieldOn && (
+              // Smart link on the player: an invisible layer that takes one tap
+              // (opening the smart link) at most once per gap, then gets out of
+              // the way so the player's own controls work. Only there while a
+              // smart link is due — see lib/smartlink.ts.
+              <div
+                data-sl="alt_player"
+                className="absolute inset-0 z-10 cursor-pointer"
+                onClick={() => {
+                  setShieldOn(false);
+                  videoRef.current?.play().catch(() => {});
+                }}
+              />
+            )}
             {activeServer ? (
               activeServer.type === "iframe" || activeServer.url.includes("embed") ? (
                 <iframe 
@@ -264,6 +291,7 @@ function AltWatchContent() {
             {match.servers?.map((server, i) => (
               <button
                 key={i}
+                data-sl="alt_servers"
                 onClick={() => setActiveServer(server)}
                 className={`p-3 rounded-xl border text-left transition-all ${
                   activeServer?.url === server.url 
