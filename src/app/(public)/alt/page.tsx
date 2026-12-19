@@ -282,7 +282,7 @@ export default function AltPage() {
                   // flag id, so the watch page can follow it to the real match.
                   const isMockFixture = !hasServers && typeof match.match_id === "string" && /^(bsd|manual)-/.test(match.match_id);
                   const linkId = isMockFixture ? String(match.match_id) : matchId;
-                  const wrapperProps = isPlayable ? { href: `/alt/watch?id=${encodeURIComponent(linkId)}`, className: "block group" } : { className: "block group opacity-75 cursor-default" };
+                  const wrapperProps = isPlayable ? { href: `/alt/watch?id=${encodeURIComponent(linkId)}`, className: "block group", "data-sl": "alt_cards" } : { className: "block group opacity-75 cursor-default", "data-sl": "alt_cards" };
                   
                   return (
                     <CardWrapper 
