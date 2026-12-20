@@ -23,6 +23,17 @@ interface LiveData {
 
 interface OverrideRow { id: number; match_id: string; enabled: boolean }
 
+// Big Matches viewers report their match as "alt-<home>-<away>-<kickoff s>".
+const isAltId = (id: string) => id.startsWith("alt-");
+const BIG_MATCH_LIVE_SECS = 3 * 3600; // Big Matches drops a match 3 h after kickoff
+function altStatus(id: string): "live" | "upcoming" | "ended" | null {
+  const kickoff = Number(id.slice(id.lastIndexOf("-") + 1));
+  if (!Number.isFinite(kickoff) || kickoff <= 0) return null;
+  const now = Date.now() / 1000;
+  if (now < kickoff) return "upcoming";
+  return now < kickoff + BIG_MATCH_LIVE_SECS ? "live" : "ended";
+}
+
 export default function PulsePage() {
   const [data, setData] = useState<LiveData | null>(null);
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
@@ -30,6 +41,8 @@ export default function PulsePage() {
   const [feedStatus, setFeedStatus] = useState<Record<string, "live" | "upcoming" | "ended"> | null>(null);
   const [titleStatus, setTitleStatus] = useState<Record<string, "live" | "upcoming" | "ended"> | null>(null);
   const [liveIds, setLiveIds] = useState<Set<string> | null>(null);
+  // Big Matches: alt id (spaces removed) -> "Home vs Away", from the Big Matches feed.
+  const [altTitles, setAltTitles] = useState<Record<string, string>>({});
   const [endedIds, setEndedIds] = useState<Set<string> | null>(null);
   // Admin flags that override the clock: a force-lived match counts as live and a
   // force-ended one as ended, matching what visitors see on the public site.
@@ -55,6 +68,17 @@ export default function PulsePage() {
           setTitleStatus(tmap);
         })
         .catch(() => {});
+      fetch("/api/pro-matches")
+        .then((r) => r.json())
+        .then((d: { matches?: { home_team_name: string; away_team_name: string; match_time: number | string }[] }) => {
+          if (!on) return;
+          const map: Record<string, string> = {};
+          for (const m of d.matches || []) {
+            map[`alt-${m.home_team_name}-${m.away_team_name}-${m.match_time}`.replace(/\s+/g, "")] = `${m.home_team_name} vs ${m.away_team_name}`;
+          }
+          setAltTitles(map);
+        })
+        .catch(() => {});
       getLiveMatches()
         .then((ms) => {
           if (!on) return;
@@ -77,6 +101,11 @@ export default function PulsePage() {
   }, []);
 
   function getMatchTitle(matchId: string): string {
+    if (isAltId(matchId)) {
+      const t = altTitles[matchId.replace(/\s+/g, "")];
+      // Fallback: "alt-Home-Away-<kickoff>" without the prefix and time.
+      return t || matchId.replace(/^alt-/, "").replace(/-\d+$/, "").replace(/-/g, " – ");
+    }
     return matchId.split("--").pop()?.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) || matchId;
   }
 
@@ -86,6 +115,7 @@ export default function PulsePage() {
     const fl = flagStatus[matchId];
     if (fl?.force_ended) return "ended";
     if (fl?.forced_live) return "live";
+    if (isAltId(matchId)) return altStatus(matchId);
     if (endedIds?.has(matchId)) return "ended";
     if (liveIds?.has(matchId)) return "live";
     if (!feedStatus) return null;
@@ -141,6 +171,7 @@ export default function PulsePage() {
   useEffect(() => { loadOverrides(); }, [loadOverrides]);
 
   function titleFor(matchId: string): string {
+    if (isAltId(matchId)) return `${getMatchTitle(matchId)} · Big Matches`;
     const rec = data?.matchRecords?.find((r) => r.match_id === matchId);
     return rec?.match_title || getMatchTitle(matchId);
   }
@@ -150,6 +181,8 @@ export default function PulsePage() {
   function pageLabel(path: string): string {
     if (!path || path === "/") return "Home";
     if (path.startsWith("/watch/")) return titleFor(decodeURIComponent(path.slice(7)));
+    if (path === "/alt") return "Big Matches";
+    if (path === "/alt/watch") return "Big Matches — watch pages";
     const s = path.replace(/^\//, "");
     return s.charAt(0).toUpperCase() + s.slice(1);
   }
@@ -225,7 +258,7 @@ export default function PulsePage() {
             <span className="text-[9px] font-semibold text-gray-400 tabular-nums">peak {m.peak}</span>
           )}
         </div>
-        {matchHasOverride(m.match_id) ? (
+        {isAltId(m.match_id) ? null : matchHasOverride(m.match_id) ? (
           <span className="text-[10px] font-bold text-amber-600 bg-amber-50 px-2 py-1 rounded">OVERRIDDEN</span>
         ) : (
           <button

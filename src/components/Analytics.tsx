@@ -48,8 +48,17 @@ export default function Analytics() {
     if (!visitor_id) return;
 
     // Heartbeat now runs on ALL pages to track full site activity!
-    const watchMatch = pathname.match(/^\/watch\/([^/]+)/);
-    const matchId = watchMatch ? decodeURIComponent(watchMatch[1]) : undefined;
+    // The match being watched: /watch/<id> on the main site, or
+    // /alt/watch?id=<alt-id> on Big Matches. Read at send time, because
+    // switching Big Matches matches changes only the query string.
+    const currentMatchId = (): string | undefined => {
+      const watchMatch = window.location.pathname.match(/^\/watch\/([^/]+)/);
+      if (watchMatch) return decodeURIComponent(watchMatch[1]);
+      if (window.location.pathname === "/alt/watch") {
+        return new URLSearchParams(window.location.search).get("id") || undefined;
+      }
+      return undefined;
+    };
 
     const sendHeartbeat = () => {
       // The watch page raises this flag once its match has ended.
@@ -62,7 +71,7 @@ export default function Analytics() {
         body: JSON.stringify({
           visitor_id,
           path: pathname,
-          match_id: matchId,
+          match_id: currentMatchId(),
         }),
       }).catch(() => {});
     };
