@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getD1 } from "@/lib/d1";
+import { edgeMemo } from "@/lib/edge-memo";
 import { normTeamKey } from "@/lib/api";
 
 // Public: which matches are hidden / featured / hot, so the upcoming lists
@@ -19,7 +20,9 @@ export async function GET() {
     const d1 = await getD1();
     if (!d1) return NextResponse.json({ error: "DB unavailable" }, { status: 500 });
 
-    const fetchFlags = (async () => {
+    // Shared per city for 20 s (edgeMemo); admin flag changes clear it
+    // (lib/match-flags.ts).
+    const fetchFlags = edgeMemo("public_match_flags", 20_000, async () => {
       const res = await d1.prepare("SELECT match_id, hidden, hide_one, featured, hot, popular, match_data, custom_notice, alt_visible, force_ended FROM d1_match_flags ORDER BY updated_at DESC LIMIT 1000").all();
       
       let globalNotice = "";
@@ -61,7 +64,7 @@ export async function GET() {
       } catch { /* table may not exist yet */ }
 
       return { flags, globalNotice, converted };
-    })();
+    });
       
     // Race against a 3s timeout to keep the site snappy during DB glitches
     const data = await Promise.race([

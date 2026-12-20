@@ -33,6 +33,8 @@ interface FlagSets {
 }
 
 import { getD1 } from "@/lib/d1";
+import { edgeMemo } from "@/lib/edge-memo";
+import { forgetMatchFlagCaches } from "@/lib/match-flags";
 
 async function getFlags(): Promise<FlagSets> {
   const hidden = new Set<string>();
@@ -47,10 +49,12 @@ async function getFlags(): Promise<FlagSets> {
   try {
     const d1 = await getD1();
     if (d1) {
-      const fetchFlags = (async () => {
+      // Shared per city for 20 s (edgeMemo) instead of every instance reading
+      // the whole table; admin flag changes clear it (lib/match-flags.ts).
+      const fetchFlags = edgeMemo("live_flags_rows", 20_000, async () => {
         const { results } = await d1.prepare("SELECT match_id, hidden, forced_live, featured, disable_auto, match_data, display_title, force_ended, hot, popular FROM d1_match_flags").all();
         return results;
-      })();
+      });
       const data = await Promise.race([
         fetchFlags,
         new Promise<any>((_, reject) => setTimeout(() => reject(new Error("DB_TIMEOUT")), 3000)),
@@ -135,10 +139,11 @@ async function getFinishedWcKeys(): Promise<Set<string>> {
   try {
     const d1 = await getD1();
     if (d1) {
-      const fetchFinished = (async () => {
+      // Finished games only change when one ends: shared per city for 60 s.
+      const fetchFinished = edgeMemo("wc_finished_keys", 60_000, async () => {
         const { results } = await d1.prepare("SELECT match_key FROM d1_push_match_state WHERE finished = 1").all();
         return results;
-      })();
+      });
       const data = await Promise.race([
         fetchFinished,
         new Promise<any>((_, reject) => setTimeout(() => reject(new Error("DB_TIMEOUT")), 3000)),
@@ -177,9 +182,11 @@ export async function GET() {
     if (expiredForced.length > 0) {
       getD1().then((d1) => {
         if (!d1) return;
-        for (const [mid] of expiredForced) {
-          d1.prepare("UPDATE d1_match_flags SET forced_live = 0 WHERE match_id = ?").bind(mid).run().catch(() => {});
-        }
+        return Promise.all(
+          expiredForced.map(([mid]) =>
+            d1.prepare("UPDATE d1_match_flags SET forced_live = 0 WHERE match_id = ?").bind(mid).run().catch(() => {})
+          )
+        ).then(() => forgetMatchFlagCaches());
       }).catch(() => {});
     }
 

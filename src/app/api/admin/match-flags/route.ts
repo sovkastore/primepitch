@@ -1,6 +1,7 @@
 import { adminGuard } from "@/lib/admin-auth";
 import { NextRequest, NextResponse } from "next/server";
 import { getD1 } from "@/lib/d1";
+import { forgetMatchFlagCaches } from "@/lib/match-flags";
 
 // Admin: per-match flags (hide / force-live / featured / disable auto-fallback).
 export const dynamic = "force-dynamic";
@@ -74,6 +75,7 @@ export async function POST(request: NextRequest) {
       await d1.prepare("UPDATE d1_match_summaries SET match_title = ? WHERE match_id = ?").bind(t, match_id).run();
       await d1.prepare("UPDATE d1_match_views SET match_title = ? WHERE match_id = ?").bind(t, match_id).run();
     }
+    await forgetMatchFlagCaches();
     return NextResponse.json({ ok: true });
   } catch {
     return NextResponse.json({ error: "Server error" }, { status: 500 });
