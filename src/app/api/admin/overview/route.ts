@@ -21,7 +21,7 @@ export async function GET(request: Request) {
     let activeMatches: any[] = [];
     
     try {
-      const doUrl = "https://tracker.xellnetwork.xyz/stats";
+      const doUrl = "https://tracker.primepitchsports.cc/stats";
       const res = await fetch(doUrl, { cache: "no-store" });
       if (res.ok) {
         const stats = await res.json() as any;
