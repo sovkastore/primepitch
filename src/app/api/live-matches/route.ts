@@ -49,9 +49,9 @@ async function getFlags(): Promise<FlagSets> {
   try {
     const d1 = await getD1();
     if (d1) {
-      // Shared per city for 20 s (edgeMemo) instead of every instance reading
+      // Shared per city for 60 s (edgeMemo) instead of every instance reading
       // the whole table; admin flag changes clear it (lib/match-flags.ts).
-      const fetchFlags = edgeMemo("live_flags_rows", 20_000, async () => {
+      const fetchFlags = edgeMemo("live_flags_rows", 60_000, async () => {
         const { results } = await d1.prepare("SELECT match_id, hidden, forced_live, featured, disable_auto, match_data, display_title, force_ended, hot, popular FROM d1_match_flags").all();
         return results;
       });

@@ -20,9 +20,9 @@ export async function GET() {
     const d1 = await getD1();
     if (!d1) return NextResponse.json({ error: "DB unavailable" }, { status: 500 });
 
-    // Shared per city for 20 s (edgeMemo); admin flag changes clear it
+    // Shared per city for 60 s (edgeMemo); admin flag changes clear it
     // (lib/match-flags.ts).
-    const fetchFlags = edgeMemo("public_match_flags", 20_000, async () => {
+    const fetchFlags = edgeMemo("public_match_flags", 60_000, async () => {
       const res = await d1.prepare("SELECT match_id, hidden, hide_one, featured, hot, popular, match_data, custom_notice, alt_visible, force_ended FROM d1_match_flags ORDER BY updated_at DESC LIMIT 1000").all();
       
       let globalNotice = "";

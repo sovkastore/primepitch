@@ -2,8 +2,8 @@ import { getD1 } from "@/lib/d1";
 import { edgeMemoForget } from "@/lib/edge-memo";
 
 // The match-flag table is read by the live list and the public flags route
-// through shared caches (edgeMemo, ~20 s). After a change, drop them in this
-// city so admin edits show at once here (other cities within ~20 s).
+// through shared caches (edgeMemo, ~60 s). After a change, drop them in this
+// city so admin edits show at once here (other cities within ~60 s).
 export const MATCH_FLAG_MEMO_KEYS = ["live_flags_rows", "public_match_flags"];
 export async function forgetMatchFlagCaches(): Promise<void> {
   await Promise.all(MATCH_FLAG_MEMO_KEYS.map((k) => edgeMemoForget(k).catch(() => {})));
