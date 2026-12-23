@@ -290,6 +290,21 @@ export default {
           ctx
         )
       );
+      // Hourly during the day (07:05–21:05 UTC, 15 runs): refresh the Big
+      // Matches stream list so matches added later in the day show up without
+      // anyone pressing "fetch latest". The 05:00 run is the daily one above.
+      const hour = new Date(event.scheduledTime || Date.now()).getUTCHours();
+      if (hour >= 7 && hour <= 21) {
+        ctx.waitUntil(
+          handler.fetch(
+            new Request(`${origin}/api/cron/alt-refresh`, {
+              headers: { authorization: `Bearer ${env.CRON_SECRET || "secret"}` },
+            }),
+            env,
+            ctx
+          )
+        );
+      }
     }
   },
 };
